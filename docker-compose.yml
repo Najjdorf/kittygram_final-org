@@ -1,27 +1,61 @@
-version: '3'
-
-volumes:
-  pg_data:
-  static:
+name: kittygram_final
 
 services:
   db:
     image: postgres:13
+    env_file: .env
     volumes:
       - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   backend:
-    build: ./backend/
+    build: ./backend
+    image: kittygram_backend
     env_file: .env
+    volumes:
+      - static:/static
+      - media:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
   frontend:
-    env_file: .env
-    build: ./frontend/
-    command: cp -r /app/build/. /static/
+    build: ./frontend
+    image: kittygram_frontend
+    command: ["cp", "-r", "/app/build/.", "/static/"]
     volumes:
       - static:/static
+    depends_on:
+      backend:
+        condition: service_healthy
+
   gateway:
-    build: ./nginx/
-    env_file: .env
+    build: ./nginx
+    image: kittygram_gateway
     ports:
-      - 9000:80
+      - "127.0.0.1:${KITTYGRAM_PORT:-9000}:80"
     volumes:
-      - static:/static
+      - static:/static:ro
+      - media:/srv/uploads:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  static:
+  media:
